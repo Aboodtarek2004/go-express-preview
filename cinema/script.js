@@ -173,7 +173,7 @@
     $('#wa-message').value = [
       'مرحبا GO Express، بدي أستفسر عن توصيل طلب.',
       'الاستلام من ' + from,
-      'التوصيل إلى محافظة ' + receiver.value,
+      'التوصيل إلى ' + receiver.value,
       details && 'تفاصيل الطلب — ' + details,
       'ممكن تأكّدولي التغطية والتكلفة وموعد التوصيل؟'
     ].filter(Boolean).join('\n');
@@ -293,7 +293,7 @@
     }
     const scale = reduced ? 1 : 1 + .066 * (shot % 2 ? 1 - offset : offset);
     shots[shot].style.setProperty('--dolly', scale);
-    subtitles.style.opacity = reduced || shot === shots.length - 1 ? 1 : clamp((1 - offset) * 8);
+    subtitles.style.opacity = !playing || reduced || shot === shots.length - 1 ? 1 : clamp((1 - offset) * 8);
     slider.value = filmTime;
     elapsed.textContent = '00:' + String(Math.floor(filmTime)).padStart(2, '0');
     slider.setAttribute('aria-valuetext', Math.floor(filmTime) + ' من 28 ثانية');
@@ -307,6 +307,7 @@
   function playFilm(on) {
     cancelAnimationFrame(filmFrame);
     playing = on;
+    if (!on) subtitles.style.opacity = 1;
     if (playing) {
       if (filmTime >= duration) renderFilm(0);
       filmStart = performance.now() - 1000 * filmTime;
