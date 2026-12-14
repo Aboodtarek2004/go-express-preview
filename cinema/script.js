@@ -179,10 +179,11 @@
     ].filter(Boolean).join('\n');
   });
 
-  // One local recording, shared by the homepage and the film. No autoplay.
+  // The page starts quietly. Each deliberate film opening starts with sound.
   const score = $('#score');
   const soundButtons = all('.audio-toggle');
   let enabled = false, fadeTimer = 0, playRequest = 0;
+  let resumePageAudio = false;
 
   function soundState(failed = false) {
     for (const button of soundButtons) {
@@ -229,7 +230,7 @@
     if (score.error) score.load();
     syncScore();
     if (score.paused) {
-      score.volume = 0;
+      score.volume = film.open ? .78 : 0;
       score.play().catch(() => {
         if (request === playRequest) playbackFailed();
       });
@@ -318,7 +319,10 @@
     playFilm(playing && filmTime < duration);
   }
   all('[data-film]').forEach(button => button.addEventListener('click', () => {
+    resumePageAudio = enabled;
     film.showModal();
+    enabled = true;
+    soundState();
     toggle.focus({preventScroll: true});
     renderFilm(0);
     playFilm(true);
@@ -336,6 +340,9 @@
     }
   });
   film.addEventListener('close', () => {
+    // Closing the film never starts background music the visitor didn't choose.
+    enabled = resumePageAudio && enabled;
+    soundState();
     playFilm(false);
     currentShot = -1;
     shots.forEach(s => s.classList.remove('on'));
