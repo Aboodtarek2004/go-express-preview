@@ -182,7 +182,7 @@
   // One local recording, shared by the homepage and the film. No autoplay.
   const score = $('#score');
   const soundButtons = all('.audio-toggle');
-  let enabled = false, fadeFrame = 0, playRequest = 0;
+  let enabled = false, fadeTimer = 0, playRequest = 0;
 
   function soundState(failed = false) {
     for (const button of soundButtons) {
@@ -192,35 +192,37 @@
     }
   }
   function fadeTo(level, milliseconds) {
-    cancelAnimationFrame(fadeFrame);
     const start = performance.now();
     const from = score.volume;
-    function step(now) {
-      const t = clamp((now - start) / milliseconds);
+    if (from === level) return;
+    function step() {
+      const t = clamp((performance.now() - start) / milliseconds);
       score.volume = from + (level - from) * t * (2 - t);
-      if (t < 1) fadeFrame = requestAnimationFrame(step);
-      else if (level === 0) score.pause();
+      if (t < 1) fadeTimer = setTimeout(step, 16);
     }
-    fadeFrame = requestAnimationFrame(step);
+    step();
   }
   function syncScore() {
-    if (film.open && playing && enabled && score.readyState >= 1 &&
-        Math.abs(score.currentTime - filmTime) > .16) {
-      score.currentTime = filmTime;
-    }
+    if (!film.open || !playing || !enabled || score.readyState < 1) return;
+    const position = filmClock();
+    if (Math.abs(score.currentTime - position) > .12) score.currentTime = position;
   }
   function playbackFailed() {
-    cancelAnimationFrame(fadeFrame);
+    clearTimeout(fadeTimer);
     score.pause();
     enabled = false;
     soundState(true);
   }
   function mix() {
     const request = ++playRequest;
-    cancelAnimationFrame(fadeFrame);
+    clearTimeout(fadeTimer);
     if (!enabled || document.hidden || (film.open && !playing)) {
-      if (document.hidden || score.paused) score.pause();
-      else fadeTo(0, 85);
+      // Mute synchronously, even if the browser stopped painting the tab.
+      if (!score.paused) score.pause();
+      score.volume = 0;
+      if (film.open && !playing && enabled && score.readyState >= 1) {
+        score.currentTime = filmTime;
+      }
       return;
     }
     score.loop = !film.open;
@@ -262,7 +264,7 @@
   const elapsed = $('.player time');
   const duration = Number(slider.max);
   const shotDuration = duration / shots.length;
-  let playing = false, filmTime = 0, filmStart = 0, currentShot = -1, filmFrame = 0;
+  let playing = false, filmTime = 0, filmStart = 0, currentShot = -1, filmTimer = 0;
   let captionAnimation;
   function renderFilm(time) {
     filmTime = clamp(time, duration);
@@ -288,20 +290,24 @@
     elapsed.textContent = '00:' + String(Math.floor(filmTime)).padStart(2, '0');
     slider.setAttribute('aria-valuetext', Math.floor(filmTime) + ' من 28 ثانية');
   }
-  function tickFilm(now) {
+  // Read the playback clock directly so a slow display can't shift a pause or seek.
+  function filmClock() {
+    return clamp((performance.now() - filmStart) / 1000, duration);
+  }
+  function tickFilm() {
     if (!playing) return;
-    renderFilm((now - filmStart) / 1000);
+    renderFilm(filmClock());
     if (filmTime >= duration) playFilm(false);
-    else filmFrame = requestAnimationFrame(tickFilm);
   }
   function playFilm(on) {
-    cancelAnimationFrame(filmFrame);
+    clearInterval(filmTimer);
+    if (!on && playing && film.open && filmTime < duration) renderFilm(filmClock());
     playing = on;
     if (!on) subtitles.style.opacity = 1;
     if (playing) {
       if (filmTime >= duration) renderFilm(0);
       filmStart = performance.now() - 1000 * filmTime;
-      filmFrame = requestAnimationFrame(tickFilm);
+      filmTimer = setInterval(tickFilm, 1000 / 30);
     }
     setIcon(toggle, on ? 'pause' : filmTime >= duration ? 'repeat' : 'play');
     toggle.setAttribute('aria-label', on ? 'إيقاف العرض مؤقتاً' : filmTime >= duration ? 'شاهد مجدداً' : 'تشغيل العرض');
