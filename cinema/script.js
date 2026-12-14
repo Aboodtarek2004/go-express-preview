@@ -179,78 +179,68 @@
     ].filter(Boolean).join('\n');
   });
 
-  // Ambient score. All synthesis and playback start with an explicit sound gesture.
+  // One local recording, shared by the homepage and the film. No autoplay.
+  const score = $('#score');
   const soundButtons = all('.audio-toggle');
-  let audio, master, enabled = false, suspendTimer;
-  const Context = window.AudioContext || window.webkitAudioContext;
-  if (!Context) soundButtons.forEach(b => b.hidden = true);
-  function makeScore() {
-    audio = new Context();
-    master = audio.createGain();
-    master.gain.value = 0;
-    master.connect(audio.destination);
-    const noise = audio.createBuffer(2, audio.sampleRate * 5, audio.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const channel = noise.getChannelData(ch);
-      for (let i = 0; i < channel.length; i++) channel[i] = Math.random() * 2 - 1;
+  let enabled = false, fadeFrame = 0, playRequest = 0;
+
+  function soundState(failed = false) {
+    for (const button of soundButtons) {
+      button.setAttribute('aria-pressed', enabled);
+      button.title = enabled ? 'كتم الصوت' : failed ? 'تعذّر تشغيل الصوت، حاول مجدداً' : 'تشغيل الصوت';
+      button.setAttribute('aria-label', button.title);
     }
-    const wind = audio.createBufferSource();
-    wind.buffer = noise;
-    wind.loop = true;
-    for (const [frequency, volume] of [[3100, .047], [182, .35]]) {
-      const filter = audio.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = frequency;
-      const level = audio.createGain();
-      level.gain.value = volume;
-      wind.connect(filter).connect(level).connect(master);
+  }
+  function fadeTo(level, milliseconds) {
+    cancelAnimationFrame(fadeFrame);
+    const start = performance.now();
+    const from = score.volume;
+    function step(now) {
+      const t = clamp((now - start) / milliseconds);
+      score.volume = from + (level - from) * t * (2 - t);
+      if (t < 1) fadeFrame = requestAnimationFrame(step);
+      else if (level === 0) score.pause();
     }
-    wind.start();
-    // Soft overlapping fifths, each fading on its own long cycle.
-    [[73.416, .072, .067], [110, .058, .042], [146.83, .036, .088], [220, .018, .13],
-      [261.626, .015, .047], [329.63, .012, .093], [440, .007, .078]].forEach(([hz, amp, rate]) => {
-      const oscillator = audio.createOscillator();
-      const tone = audio.createGain();
-      const modulation = audio.createOscillator();
-      const depth = audio.createGain();
-      oscillator.frequency.value = hz;
-      tone.gain.value = amp;
-      modulation.frequency.value = rate;
-      depth.gain.value = .87 * amp;
-      modulation.connect(depth).connect(tone.gain);
-      oscillator.connect(tone).connect(master);
-      modulation.start();
-      oscillator.start();
-    });
+    fadeFrame = requestAnimationFrame(step);
+  }
+  function syncScore() {
+    if (film.open && playing && enabled && score.readyState >= 1 &&
+        Math.abs(score.currentTime - filmTime) > .16) {
+      score.currentTime = filmTime;
+    }
+  }
+  function playbackFailed() {
+    cancelAnimationFrame(fadeFrame);
+    score.pause();
+    enabled = false;
+    soundState(true);
   }
   function mix() {
-    if (!audio) return;
-    clearTimeout(suspendTimer);
-    const audible = enabled && !document.hidden && (!film.open || playing);
-    if (audible && audio.state !== 'running') {
-      audio.resume().catch(() => { enabled = false; soundState(); });
+    const request = ++playRequest;
+    cancelAnimationFrame(fadeFrame);
+    if (!enabled || document.hidden || (film.open && !playing)) {
+      if (document.hidden || score.paused) score.pause();
+      else fadeTo(0, 85);
+      return;
     }
-    const t = audio.currentTime;
-    master.gain.cancelScheduledValues(t);
-    master.gain.setTargetAtTime(audible ? (film.open ? .93 : .67) : 0, t, audible ? .49 : .06);
-    if (!audible) suspendTimer = setTimeout(() => audio.suspend().catch(() => {}), 420);
-  }
-  function soundState() {
-    soundButtons.forEach(b => {
-      b.setAttribute('aria-pressed', enabled);
-      b.title = enabled ? 'كتم الصوت' : 'تشغيل الصوت';
-      b.setAttribute('aria-label', b.title);
-    });
-  }
-  soundButtons.forEach(b => b.addEventListener('click', () => {
-    try {
-      if (!audio) makeScore();
-      enabled = !enabled;
-      soundState();
-      mix();
-    } catch {
-      soundButtons.forEach(button => { button.disabled = true; button.title = 'الصوت غير متاح في هذا المتصفح'; });
+    score.loop = !film.open;
+    if (score.error) score.load();
+    syncScore();
+    if (score.paused) {
+      score.volume = 0;
+      score.play().catch(() => {
+        if (request === playRequest) playbackFailed();
+      });
     }
+    fadeTo(film.open ? .78 : .56, 220);
+  }
+  score.addEventListener('loadedmetadata', syncScore);
+  score.addEventListener('playing', syncScore);
+  score.addEventListener('error', () => { if (enabled) playbackFailed(); });
+  soundButtons.forEach(button => button.addEventListener('click', () => {
+    enabled = !enabled;
+    soundState();
+    mix();
   }));
 
   // A 28-second, seekable montage made from the same locally hosted stills.
